@@ -35,3 +35,18 @@ jobs:
     uses: ./.github/workflows/23.yml
     with:
       upload: false
+
+  # The one check the main branch ruleset requires, so the ruleset doesn't
+  # list every job. It runs even when a job above fails, and fails unless
+  # every job above passed.
+  ci-passed:
+    name: CI passed
+    needs: [ci_20, ci_23]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check that every CI job passed
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: |
+          echo "ci_20: ${{ needs.ci_20.result }}, ci_23: ${{ needs.ci_23.result }}"
+          exit 1
