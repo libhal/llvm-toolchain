@@ -26,7 +26,10 @@ on:
       os:
         type: string
         required: true
-      host_profile:
+      # A Cortex-M profile from conan/profiles/v1. When given, the same job
+      # also creates the Arm Embedded LLVM package and builds the demos for
+      # that target, reusing this runner's upstream LLVM for ninja.
+      cross_profile:
         type: string
         default: ""
 
@@ -40,8 +43,6 @@ jobs:
       fail-fast: false
 
     runs-on: ${{ inputs.os }}
-    env:
-      HOST_PROFILE: ${{ inputs.host_profile && format('-pr {0}', inputs.host_profile) || '' }}
     steps:
       - uses: actions/checkout@v2
         with:
@@ -110,22 +111,21 @@ jobs:
           print(path.read_text())
 
       - name: 📦 Create LLVM Toolchain Package (native build)
-        if: ${{ inputs.host_profile == '' }}
         run: conan create all --version=${{ inputs.version }} --build-require --build=cmake --build=missing:cmake/* --build=make --build=missing:make/*
 
       - name: 📦 Create LLVM Toolchain Package (cross build)
-        if: ${{ inputs.host_profile != '' }}
-        run: conan create all -pr:h llvm-${{ inputs.version }} ${{ inputs.host_profile }} --version=${{ inputs.version }} --build-require --build=cmake --build=missing:cmake/* --build=make --build=missing:make/*
+        if: ${{ inputs.cross_profile != '' }}
+        run: conan create all -pr:h llvm-${{ inputs.version }} -pr ${{ inputs.cross_profile }} --version=${{ inputs.version }} --build-require --build=cmake --build=missing:cmake/* --build=make --build=missing:make/*
 
       - name: ⚙️ Build/Install ninja from scratch using LLVM for build platform
         run: >
           conan install --tool-requires="ninja/1.13.2" --build="ninja/*" -pr:a llvm-${{ inputs.version }} --build=cmake --build=missing:cmake/*
 
       - name: 📦 Build C++ demo using  LLVM toolchain
-        run: conan build demos/cpp -pr:a llvm-${{ inputs.version }} ${{ inputs.host_profile }}
+        run: conan build demos/cpp -pr:a llvm-${{ inputs.version }}
 
       - name: 📦 Build C++ modules demo using LLVM toolchain
-        run: conan build demos/cpp-modules -pr:a llvm-${{ inputs.version }} ${{ inputs.host_profile }}
+        run: conan build demos/cpp-modules -pr:a llvm-${{ inputs.version }}
 
       # `import std` (CMake 4.5) is only supported from LLVM 23. Not on Windows
       # ARM: there, clang can't build the Microsoft STL's std.ixx
@@ -133,10 +133,25 @@ jobs:
       # module std").
       - name: 📦 Build import std demo using LLVM toolchain
         if: ${{ inputs.version != '20' && inputs.os != 'windows-11-arm' }}
-        run: conan build demos/import-std -pr:a llvm-${{ inputs.version }} ${{ inputs.host_profile }}
+        run: conan build demos/import-std -pr:a llvm-${{ inputs.version }}
 
       # Runs a program under ASan that needs a libc++ matching the headers.
       # Native builds only; LLVM 20 uses the system libc++ instead.
       - name: 🧪 Build & run libc++ runtime check
-        if: ${{ inputs.host_profile == '' && inputs.version != '20' }}
+        if: ${{ inputs.version != '20' }}
         run: conan build demos/libcxx-runtime -pr:a llvm-${{ inputs.version }}
+
+      # The same demos again, cross compiled with the Arm Embedded LLVM
+      # package. build_folder_vars puts them in build/<arch>/Release, so they
+      # don't reuse the native builds' CMake caches in build/Release.
+      - name: 📦 Build C++ demo for ${{ inputs.cross_profile }}
+        if: ${{ inputs.cross_profile != '' }}
+        run: conan build demos/cpp -pr:a llvm-${{ inputs.version }} -pr ${{ inputs.cross_profile }} -c "tools.cmake.cmake_layout:build_folder_vars=['settings.arch']"
+
+      - name: 📦 Build C++ modules demo for ${{ inputs.cross_profile }}
+        if: ${{ inputs.cross_profile != '' }}
+        run: conan build demos/cpp-modules -pr:a llvm-${{ inputs.version }} -pr ${{ inputs.cross_profile }} -c "tools.cmake.cmake_layout:build_folder_vars=['settings.arch']"
+
+      - name: 📦 Build import std demo for ${{ inputs.cross_profile }}
+        if: ${{ inputs.cross_profile != '' && inputs.version != '20' && inputs.os != 'windows-11-arm' }}
+        run: conan build demos/import-std -pr:a llvm-${{ inputs.version }} -pr ${{ inputs.cross_profile }} -c "tools.cmake.cmake_layout:build_folder_vars=['settings.arch']"
