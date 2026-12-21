@@ -59,7 +59,7 @@ class LLVMToolchainPackage(ConanFile):
         "function_sections": True,
         "data_sections": True,
         "gc_sections": True,
-        "use_semihosting": False,
+        "use_semihosting": True,
         "keep_lto_object": True,
         "skip_static_destructors": True,
     }
@@ -72,7 +72,7 @@ class LLVMToolchainPackage(ConanFile):
         "function_sections": "Enable -ffunction-sections which splits each function into their own subsection allowing link time garbage collection.",
         "data_sections": "Enable -fdata-sections which splits each statically defined block memory into their own subsection allowing link time garbage collection.",
         "gc_sections": "Enable garbage collection at link stage. Only useful if at least function_sections and data_sections is enabled.",
-        "use_semihosting": "Inject command line flags to enable semihosting for your architecture. This is only used when the os=baremetal.",
+        "use_semihosting": "Link picolibc's semihosting library last, so stdout, stdin, stderr and _exit reach the host through a debugger or an emulator. A program that doesn't use them links none of it. This is only used when the os=baremetal.",
         "skip_static_destructors": "Add -fno-c++-static-destructors so objects with static storage don't register their destructors to run at exit. Bare-metal programs never exit, and the registration links in __cxa_atexit and its table. This is only used when the os=baremetal.",
     }
 
@@ -421,8 +421,19 @@ class LLVMToolchainPackage(ConanFile):
                 exelinkflags.append(fpu_flag)
 
         if self.options.use_semihosting:
-            SEMIHOST = ["-nostartfiles", "-lcrt0-semihost", "-lsemihost"]
-            exelinkflags.extend(SEMIHOST)
+            # Only the library, not picolibc's semihosting startup code
+            # (crt0-semihost), which makes a semihosting call before main()
+            # and so stops any program run without a debugger. The linker
+            # takes what it needs from the library: stdout and _exit for a
+            # program that prints, and nothing for one that doesn't.
+            #
+            # CMake puts its standard libraries after every other library, so
+            # a library that defines its own stdout wins over this one. The
+            # exe link flags come before them and would lose that.
+            self.conf_info.update("tools.cmake.cmaketoolchain:extra_variables", {
+                "CMAKE_C_STANDARD_LIBRARIES": "-lsemihost",
+                "CMAKE_CXX_STANDARD_LIBRARIES": "-lsemihost",
+            })
 
         if self.options.skip_static_destructors:
             cxx_flags.append("-fno-c++-static-destructors")

@@ -248,7 +248,7 @@ llvm-toolchain/*:lto=True
 llvm-toolchain/*:data_sections=True
 llvm-toolchain/*:function_sections=True
 llvm-toolchain/*:gc_sections=True
-llvm-toolchain/*:use_semihosting=False
+llvm-toolchain/*:use_semihosting=True
 llvm-toolchain/*:skip_static_destructors=True
 ```
 
@@ -299,40 +299,39 @@ garbage collection at link time.
 
 Enable `--gc-sections` linker flag for garbage collection of unused sections.
 
-### `use_semihosting` (Default: `False`)
+### `use_semihosting` (Default: `True`)
 
-Link picolibc's semihosting startup code and library into baremetal programs
-(ARM Cortex-M). `printf`, `scanf` and the program's exit code then go to the
-host through the debugger connection or an emulator such as QEMU.
+Link picolibc's semihosting library into baremetal programs (ARM Cortex-M), so
+`printf`, `std::print` and anything else using `stdout`, `stdin` or `stderr`
+reaches the host through a debugger or an emulator such as QEMU. A library's
+test package that prints links with no extra flags.
 
-This option adds the following linker flags:
-
-- `-nostartfiles`: Skip default startup files
-- `-lcrt0-semihost`: Use semihosting startup code
-- `-lsemihost`: Link semihosting library
+The option sets `CMAKE_C_STANDARD_LIBRARIES` and
+`CMAKE_CXX_STANDARD_LIBRARIES` to `-lsemihost`, so CMake links it after every
+other library. The linker only takes what a program uses: a program that
+never uses `stdout`, `stdin`, `stderr` or `_exit` links none of it, and runs
+without a debugger.
 
 > [!NOTE]
-> This option only applies when `os=baremetal`.
+> This option only applies when `os=baremetal`, and only to CMake builds.
 
 > [!WARNING]
 > Every semihosting call is a `bkpt 0xAB` instruction. With no debugger
-> attached, the processor faults on it, so a program that uses semihosting
-> stops at its first `printf` or at exit. Only turn it on for programs that
-> always run under a debugger or an emulator.
+> attached, the processor faults on it, so a program that prints through
+> semihosting stops at its first print.
 
-[SEMIHOSTING.md](SEMIHOSTING.md) covers the ways around this: linking it
-only into some programs, making the debugger answer, calling it directly,
-and skipping calls when no debugger is attached.
-
-The toolchain is a build requirement, so set the option for the build context:
+Turn the option off to make any use of `stdout` a link error instead. The
+toolchain is a build requirement, so set the option for the build context:
 
 ```bash
-conan build . -pr:a hal/tc/llvm -pr hal/mcu/stm32f103c8 -o:b "llvm-toolchain/*:use_semihosting=True"
+conan build . -pr:a hal/tc/llvm -pr hal/mcu/stm32f103c8 -o:b "llvm-toolchain/*:use_semihosting=False"
 ```
 
-An option in the host profile (`-o` or `-pr`) doesn't reach the toolchain.
-To use semihosting in only some programs, such as tests run under QEMU, leave
-this option off and add the three flags above to those programs' link options.
+An option in the host profile (`-o` or `-pr:h`) doesn't reach the toolchain.
+
+[SEMIHOSTING.md](SEMIHOSTING.md) shows how to send `stdout` to a UART
+instead, how to pass a program's exit code and arguments, and other ways
+around semihosting calls.
 
 ### `skip_static_destructors` (Default: `True`)
 

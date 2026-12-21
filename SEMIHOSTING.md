@@ -2,34 +2,114 @@
 
 Semihosting lets a program on a microcontroller use the host computer for
 input and output: `printf` output, the exit code, command line arguments and
-files. picolibc implements it, and the toolchain links it when
-`use_semihosting` is on (see the README).
+files. picolibc implements it.
 
 Each semihosting call is a `bkpt 0xAB` instruction, with the operation in `r0`
 and its argument in `r1`. A debugger or an emulator stops the program there,
 does the operation, puts the result in `r0` and resumes it. With nothing
-attached to answer, the `bkpt` escalates to a hard fault, and a program that
-prints or exits stops there.
+attached to answer, the `bkpt` escalates to a hard fault, and the program
+stops there.
 
-This page lists the ways around that. libhal has used each of them.
+## What the toolchain links
 
-## 1. Link semihosting only into programs that run under a debugger
+With `use_semihosting` on (the default), the toolchain sets CMake's standard
+libraries to `-lsemihost`, so CMake links it after every other library. It
+keeps picolibc's normal startup code. The linker only takes what a program uses from the library:
 
-Leave `use_semihosting` off, and add the flags to the programs that need them,
-such as tests that run under QEMU:
+| Program | Semihosting code linked | Runs without a debugger |
+| --- | --- | --- |
+| Never uses `stdout`, `stdin`, `stderr` or `_exit` | none | yes |
+| Prints, such as a library's test package | `stdout` and `sys_semihost` | stops at its first print |
+| Defines its own `stdout`, `stdin` and `stderr` | none | yes |
+
+A test package that prints links with no extra flags, and firmware that never
+prints pays nothing. picolibc's semihosting startup code (`crt0-semihost`)
+isn't linked: it makes a semihosting call before `main()`, so every program
+using it stops without a debugger, whether it prints or not.
+
+## Send `stdout` somewhere else
+
+Define `stdin`, `stdout` and `stderr` yourself, for example to write to a
+UART. This works with the option on or off:
+
+```cpp
+#include <cstdio>
+
+namespace {
+int write_byte(char p_byte, FILE* /* p_file */)
+{
+  // Send p_byte over your UART here.
+  return static_cast<unsigned char>(p_byte);
+}
+
+FILE console = {
+  .unget = 0,
+  .flags = _FDEV_SETUP_WRITE,
+  .put = write_byte,
+  .get = nullptr,
+  .flush = nullptr,
+};
+}  // namespace
+
+// Replace picolibc's stdin, stdout and stderr. All three, because the C
+// library defines them together in one object file.
+extern "C"
+{
+  FILE* const stdin = &console;
+  FILE* const stdout = &console;
+  FILE* const stderr = &console;
+}
+```
+
+The linker takes `stdout` from the first library on the command line that
+defines it. With CMake, the toolchain puts `-lsemihost` after every library,
+so these definitions can live in the application or in any library it links.
+The option only sets CMake variables, so other build systems link
+`-lsemihost` themselves. Keep it last: a library placed after it silently
+loses, and the program uses semihosting again.
+
+To throw the output away instead, turn the option off and link picolibc's
+no-op host library: `-ldummyhost`.
+
+## Turn it off
+
+With the option off, a program that uses `stdout` fails to link
+(`undefined symbol: stdout`) instead of stopping on the board. The toolchain
+is a build requirement, so set the option for the build context:
+
+```sh
+conan build . -pr:a hal/tc/llvm-23 -pr:h hal/mcu/stm32f103c8 \
+  -o:b "llvm-toolchain/*:use_semihosting=False"
+```
+
+Or in a profile passed with `-pr:a` or `-pr:b`:
+
+```ini
+[options]
+llvm-toolchain/*:use_semihosting=False
+```
+
+```sh
+conan build . -pr:a hal/tc/llvm-23 -pr:a profiles/no-semihosting -pr:h hal/mcu/stm32f103c8
+```
+
+A host profile (`-pr:h` or `-o`) doesn't reach the toolchain.
+
+## Programs that need arguments or an exit code
+
+picolibc's normal startup code doesn't pass `main()`'s return value or
+command line arguments through semihosting. Programs that need them, such as
+tests run under QEMU, link the semihosting startup code themselves:
 
 ```cmake
 target_link_options(my_test PRIVATE -nostartfiles -lcrt0-semihost -lsemihost)
 ```
 
-`-lcrt0-semihost` is picolibc's startup code with semihosting, which passes
-`main()`'s return value to the host. If the program brings its own startup
-code, keep `-nostartfiles` and link only `-lsemihost`.
+libexcept's and freertos's QEMU tests do this.
 
-libexcept's and freertos's QEMU tests do this, as do this repo's demos on
-baremetal targets. This is the simplest option, and the one we recommend.
+## Other ways around a semihosting call
 
-## 2. Make the debugger or emulator answer the calls
+### Make the debugger or emulator answer the calls
 
 A debugger only answers semihosting calls when told to:
 
@@ -40,7 +120,7 @@ A debugger only answers semihosting calls when told to:
 Without this, a debugger stops at the `bkpt` and reports `SIGTRAP` in
 `sys_semihost`. Enable it, then `continue`.
 
-## 3. Call semihosting directly
+### Call semihosting directly
 
 A program that needs only output and an exit code can skip picolibc's library
 and issue the calls itself. libexcept's tests do this, in
@@ -67,9 +147,9 @@ Useful operations:
 The program still needs a debugger or emulator to answer. This only makes
 the calls easy to see and to leave out.
 
-## 4. Skip the call when no debugger is attached
+### Skip the call when no debugger is attached
 
-libhal-arm-mcu did this until semihosting was turned off by default. It wraps
+libhal-arm-mcu used to do this. It wraps
 picolibc's `sys_semihost` with the linker (`-Wl,--wrap=sys_semihost`) and
 only issues the `bkpt` when a debugger is attached. Otherwise it returns `-1`,
 which picolibc treats as a failed call:
@@ -106,7 +186,7 @@ Traps we found:
   takes a pointer to a `{buffer pointer, buffer length}` block, not the
   buffer itself.
 
-## 5. Step over the `bkpt` in the hard fault handler
+### Step over the `bkpt` in the hard fault handler
 
 libhal-arm-mcu also replaced picolibc's hard fault handler
 (`-Wl,--wrap=arm_hardfault_isr`) with one that steps over semihosting calls.
