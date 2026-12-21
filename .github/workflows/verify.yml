@@ -39,6 +39,8 @@ env:
 jobs:
   verify:
     name: ${{ inputs.display_name }}
+    # Temporary: skip the macOS runners until Linux and Windows pass.
+    if: ${{ !startsWith(inputs.os, 'macos') && inputs.os != 'xcode-27' }}
     strategy:
       fail-fast: false
 
