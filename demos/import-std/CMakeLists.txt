@@ -33,3 +33,10 @@ add_custom_target(copy_compile_commands ALL
         || ${CMAKE_COMMAND} -E true
     COMMENT "Copying compile_commands.json to source directory"
 )
+
+# On a baremetal target, the demo's output goes to the host through
+# semihosting, so link picolibc's semihosting startup code and library. The
+# program then needs a debugger or an emulator to run.
+if(CMAKE_SYSTEM_NAME STREQUAL "Generic")
+  target_link_options(demo PRIVATE -nostartfiles -lcrt0-semihost -lsemihost)
+endif()

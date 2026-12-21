@@ -59,7 +59,7 @@ class LLVMToolchainPackage(ConanFile):
         "function_sections": True,
         "data_sections": True,
         "gc_sections": True,
-        "use_semihosting": True,
+        "use_semihosting": False,
         "keep_lto_object": True,
         "skip_static_destructors": True,
     }

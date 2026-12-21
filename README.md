@@ -248,7 +248,7 @@ llvm-toolchain/*:lto=True
 llvm-toolchain/*:data_sections=True
 llvm-toolchain/*:function_sections=True
 llvm-toolchain/*:gc_sections=True
-llvm-toolchain/*:use_semihosting=True
+llvm-toolchain/*:use_semihosting=False
 llvm-toolchain/*:skip_static_destructors=True
 ```
 
@@ -299,12 +299,11 @@ garbage collection at link time.
 
 Enable `--gc-sections` linker flag for garbage collection of unused sections.
 
-### `use_semihosting` (Default: `True`)
+### `use_semihosting` (Default: `False`)
 
-Enable semihosting support for baremetal targets (ARM Cortex-M). When enabled,
-the toolchain will link against the semihosting libraries, allowing your
-application to use `printf`, `scanf`, and other standard I/O functions through
-the debugger connection.
+Link picolibc's semihosting startup code and library into baremetal programs
+(ARM Cortex-M). `printf`, `scanf` and the program's exit code then go to the
+host through the debugger connection or an emulator such as QEMU.
 
 This option adds the following linker flags:
 
@@ -315,8 +314,21 @@ This option adds the following linker flags:
 > [!NOTE]
 > This option only applies when `os=baremetal`.
 
-Users may disable this option if they're implementing their own I/O system or
-don't need semihosting functionality.
+> [!WARNING]
+> Every semihosting call is a `bkpt 0xAB` instruction. With no debugger
+> attached, the processor faults on it, so a program that uses semihosting
+> stops at its first `printf` or at exit. Only turn it on for programs that
+> always run under a debugger or an emulator.
+
+The toolchain is a build requirement, so set the option for the build context:
+
+```bash
+conan build . -pr:a hal/tc/llvm -pr hal/mcu/stm32f103c8 -o:b "llvm-toolchain/*:use_semihosting=True"
+```
+
+An option in the host profile (`-o` or `-pr`) doesn't reach the toolchain.
+To use semihosting in only some programs, such as tests run under QEMU, leave
+this option off and add the three flags above to those programs' link options.
 
 ### `skip_static_destructors` (Default: `True`)
 
