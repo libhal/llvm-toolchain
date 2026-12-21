@@ -26,27 +26,81 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides whether anything but documentation changed. A pull request is
+  # compared with the branch it targets, and a push with the commit before it.
+  # Only Markdown files and LICENSE count as documentation.
+  changes:
+    name: Find changed files
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: List the changed files
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            # The checkout is the pull request merged into its base, so the
+            # first parent is the base.
+            changed=$(git diff --name-only HEAD^1 HEAD)
+          elif [ "$EVENT" = "push" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          else
+            echo "No commit to compare with, so running everything"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Changed files:"
+          echo "$changed"
+          if echo "$changed" | grep -v -E '(\.md$|^LICENSE$)' | grep -q .; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only documentation changed, so skipping the toolchain builds"
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   ci_20:
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     uses: ./.github/workflows/20.yml
     with:
       upload: false
 
   ci_23:
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     uses: ./.github/workflows/23.yml
     with:
       upload: false
 
   # The one check the main branch ruleset requires, so the ruleset doesn't
-  # list every job. It runs even when a job above fails, and fails unless
-  # every job above passed.
+  # list every job. It runs even when a job above fails. It passes when both
+  # toolchain workflows passed, or when only documentation changed and they
+  # were skipped.
   ci-passed:
     name: CI passed
-    needs: [ci_20, ci_23]
+    needs: [changes, ci_20, ci_23]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     steps:
       - name: Check that every CI job passed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          CI_20: ${{ needs.ci_20.result }}
+          CI_23: ${{ needs.ci_23.result }}
         run: |
-          echo "ci_20: ${{ needs.ci_20.result }}, ci_23: ${{ needs.ci_23.result }}"
-          exit 1
+          echo "changes: $CHANGES, code changed: $CODE, ci_20: $CI_20, ci_23: $CI_23"
+          if [ "$CHANGES" != "success" ]; then
+            exit 1
+          fi
+          if [ "$CODE" = "false" ]; then
+            exit 0
+          fi
+          [ "$CI_20" = "success" ] && [ "$CI_23" = "success" ]
