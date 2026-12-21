@@ -27,8 +27,8 @@ concurrency:
 
 jobs:
   # Pull requests check out a merge commit and main only takes squash merges,
-  # so HEAD^..HEAD is the change being tested. When it only touches Markdown
-  # files or LICENSE, the toolchain builds are skipped.
+  # so HEAD^..HEAD is the change being tested. The toolchain builds only run
+  # when it touches a path listed in .github/ci-paths.txt.
   changes:
     runs-on: ubuntu-24.04
     outputs:
@@ -39,8 +39,10 @@ jobs:
           fetch-depth: 2
       - id: diff
         run: |
-          git diff --name-only HEAD^ HEAD
-          if git diff --name-only HEAD^ HEAD | grep -qvE '\.md$|^LICENSE$'; then
+          tested=$(git diff --name-only HEAD^ HEAD -- $(grep -v '^#' .github/ci-paths.txt))
+          echo "Changed files that CI tests:"
+          echo "$tested"
+          if [ -n "$tested" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
 

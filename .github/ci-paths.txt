@@ -1,0 +1,10 @@
+# Changes to these paths run the toolchain builds in CI. A changed file
+# anywhere else, such as README.md or LICENSE, doesn't. A directory covers
+# everything inside it. When you add a file or directory that CI should test,
+# add it here.
+.github/
+all/
+conan/
+config.yml
+demos/
+scripts/
