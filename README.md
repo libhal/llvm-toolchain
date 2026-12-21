@@ -320,6 +320,10 @@ This option adds the following linker flags:
 > stops at its first `printf` or at exit. Only turn it on for programs that
 > always run under a debugger or an emulator.
 
+[SEMIHOSTING.md](SEMIHOSTING.md) covers the ways around this: linking it
+only into some programs, making the debugger answer, calling it directly,
+and skipping calls when no debugger is attached.
+
 The toolchain is a build requirement, so set the option for the build context:
 
 ```bash
