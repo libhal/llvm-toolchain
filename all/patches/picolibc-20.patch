@@ -1,0 +1,45 @@
+Give .preserve its own segment in picolibc's linker scripts
+
+.preserve and .bss share a segment, and .data is between them. If a program uses
+.preserve, the initial values of .data become part of that segment too, and
+llvm-objcopy writes them to their address in RAM instead of flash. A .bin file
+is then hundreds of megabytes long.
+
+--- a/picolibc.ld
++++ b/picolibc.ld
+@@ -57,6 +57,7 @@
+ {
+ 	text_boot_flash PT_LOAD;
+ 	text PT_LOAD;
++	ram_preserve PT_LOAD;
+ 	ram_init PT_LOAD;
+ 	ram PT_LOAD;
+ 	tls PT_TLS;
+@@ -179,7 +180,7 @@
+ 		KEEP(*(SORT_BY_NAME(.preserve.*)))
+ 		KEEP(*(.preserve))
+ 		PROVIDE(__preserve_end__ = .);
+-	} >ram AT>ram :ram
++	} >ram AT>ram :ram_preserve
+ 
+ 	.data : /* For ld.bfd:  ALIGN_WITH_INPUT */ {
+ 		*(.data .data.*)
+--- a/picolibcpp.ld
++++ b/picolibcpp.ld
+@@ -57,6 +57,7 @@
+ {
+ 	text_boot_flash PT_LOAD;
+ 	text PT_LOAD;
++	ram_preserve PT_LOAD;
+ 	ram_init PT_LOAD;
+ 	ram PT_LOAD;
+ 	tls PT_TLS;
+@@ -179,7 +180,7 @@
+ 		KEEP(*(SORT_BY_NAME(.preserve.*)))
+ 		KEEP(*(.preserve))
+ 		PROVIDE(__preserve_end__ = .);
+-	} >ram AT>ram :ram
++	} >ram AT>ram :ram_preserve
+ 
+ 	.data : /* For ld.bfd:  ALIGN_WITH_INPUT */ {
+ 		*(.data .data.*)
