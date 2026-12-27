@@ -17,8 +17,8 @@
 import subprocess
 from pathlib import Path
 from conan import ConanFile
-from conan.tools.files import get, download, copy, chmod
-from conan.errors import ConanInvalidConfiguration
+from conan.tools.files import get, download, copy, chmod, replace_in_file
+from conan.errors import ConanException, ConanInvalidConfiguration
 
 
 class LLVMToolchainPackage(ConanFile):
@@ -249,6 +249,38 @@ class LLVMToolchainPackage(ConanFile):
             sha256="ace78ad9364d69b7db57839dabb50031a5ceee20b08f8e7af5fd0e2b75cd510c",
             destination=self.package_folder)
 
+    def _give_preserve_its_own_segment(self):
+        """Keep `.preserve` from corrupting `.bin` and `.hex` files.
+
+        picolibc's linker scripts put `.preserve`, the section for data that
+        survives a reset, in the same segment as `.bss`. `.data` is between
+        them, so its initial values become part of that segment too, and
+        llvm-objcopy writes them to their address in RAM instead of flash. A
+        `.bin` file is then hundreds of megabytes long.
+
+        The other scripts load the whole program into RAM, so they don't have
+        this problem.
+        """
+        SCRIPTS = ("picolibc.ld", "picolibcpp.ld", "picolibc_inittls.ld")
+        RUNTIMES = Path(self.package_folder) / "lib" / "clang-runtimes"
+        paths = [path for name in SCRIPTS for path in RUNTIMES.rglob(name)]
+        if not paths:
+            raise ConanException(f"No picolibc linker scripts in {RUNTIMES}")
+
+        # replace_in_file() raises an exception if a script doesn't contain
+        # the text. If a new version causes that, check whether it still needs
+        # this change.
+        for path in paths:
+            replace_in_file(self, path,
+                            "\tram_init PT_LOAD;\n",
+                            "\tram_preserve PT_LOAD;\n"
+                            "\tram_init PT_LOAD;\n")
+            replace_in_file(self, path,
+                            "\t\tPROVIDE(__preserve_end__ = .);\n"
+                            "\t} >ram AT>ram :ram\n",
+                            "\t\tPROVIDE(__preserve_end__ = .);\n"
+                            "\t} >ram AT>ram :ram_preserve\n")
+
     def package(self):
         VARIANT = self._determine_llvm_variant()
         BUILD_OS = str(self.settings_build.os)
@@ -267,6 +299,9 @@ class LLVMToolchainPackage(ConanFile):
             # this directory.
             self._download_and_install_clang_scan_deps(BUILD_OS, BUILD_ARCH)
         self._extract(URL, SHA256)
+
+        if VARIANT == "arm-embedded":
+            self._give_preserve_its_own_segment()
 
         if (VARIANT == "upstream" and self.version == "23" and
                 BUILD_OS == "Linux" and BUILD_ARCH == "armv8"):

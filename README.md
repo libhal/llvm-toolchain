@@ -281,6 +281,16 @@ ignored and your supplied linker script(s) will be used.
 > linker scripts. Only use this if you have multiple custom linker scripts and
 > want to override the default linker script supplied by this toolchain.
 
+The default script has a section for data that survives a reset, `.preserve`.
+The startup code doesn't clear it:
+
+```cpp
+[[gnu::section(".preserve")]] int volatile reset_count;
+```
+
+The variable contains random data after power-on, so check that its value is
+valid before you use it.
+
 ### `lto` (Default: `True`)
 
 Enable Link-Time Optimization with `-flto`.
