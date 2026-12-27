@@ -1,0 +1,64 @@
+Give .preserve its own segment in picolibc's linker scripts
+
+.preserve and .bss share a segment, and .data is between them. If a program uses
+.preserve, the initial values of .data become part of that segment too, and
+llvm-objcopy writes them to their address in RAM instead of flash. A .bin file
+is then hundreds of megabytes long.
+
+--- a/picolibc.ld
++++ b/picolibc.ld
+@@ -58,6 +58,7 @@
+ 	text_boot_flash PT_LOAD;
+ 	text PT_LOAD;
+ 	rodata PT_LOAD;
++	ram_preserve PT_LOAD;
+ 	ram_init PT_LOAD;
+ 	ram PT_LOAD;
+ 	tls PT_TLS;
+@@ -226,7 +227,7 @@
+ 		KEEP(*(SORT_BY_NAME(.preserve.*)))
+ 		KEEP(*(.preserve))
+ 		PROVIDE(__preserve_end__ = .);
+-	} >ram AT>ram :ram
++	} >ram AT>ram :ram_preserve
+ 
+ #       PROVIDE( __tls_align = MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)) );
+ #	/* Pre-allocate space for an initial TLS area */
+--- a/picolibc_inittls.ld
++++ b/picolibc_inittls.ld
+@@ -58,6 +58,7 @@
+ 	text_boot_flash PT_LOAD;
+ 	text PT_LOAD;
+ 	rodata PT_LOAD;
++	ram_preserve PT_LOAD;
+ 	ram_init PT_LOAD;
+ 	ram PT_LOAD;
+ 	tls PT_TLS;
+@@ -226,7 +227,7 @@
+ 		KEEP(*(SORT_BY_NAME(.preserve.*)))
+ 		KEEP(*(.preserve))
+ 		PROVIDE(__preserve_end__ = .);
+-	} >ram AT>ram :ram
++	} >ram AT>ram :ram_preserve
+ 
+        PROVIDE( __tls_align = MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)) );
+ 	/* Pre-allocate space for an initial TLS area */
+--- a/picolibcpp.ld
++++ b/picolibcpp.ld
+@@ -58,6 +58,7 @@
+ 	text_boot_flash PT_LOAD;
+ 	text PT_LOAD;
+ 	rodata PT_LOAD;
++	ram_preserve PT_LOAD;
+ 	ram_init PT_LOAD;
+ 	ram PT_LOAD;
+ 	tls PT_TLS;
+@@ -226,7 +227,7 @@
+ 		KEEP(*(SORT_BY_NAME(.preserve.*)))
+ 		KEEP(*(.preserve))
+ 		PROVIDE(__preserve_end__ = .);
+-	} >ram AT>ram :ram
++	} >ram AT>ram :ram_preserve
+ 
+ #       PROVIDE( __tls_align = MAX(ALIGNOF(.tdata), ALIGNOF(.tbss)) );
+ #	/* Pre-allocate space for an initial TLS area */

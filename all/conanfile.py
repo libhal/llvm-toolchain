@@ -17,8 +17,8 @@
 import subprocess
 from pathlib import Path
 from conan import ConanFile
-from conan.tools.files import get, download, copy, chmod, replace_in_file
-from conan.errors import ConanException, ConanInvalidConfiguration
+from conan.tools.files import get, download, copy, chmod, patch
+from conan.errors import ConanInvalidConfiguration
 
 
 class LLVMToolchainPackage(ConanFile):
@@ -31,6 +31,7 @@ class LLVMToolchainPackage(ConanFile):
     build_policy = "missing"
     upload_policy = "skip"
     short_paths = True
+    exports = "patches/*"
     # Never fall back to a "compatible" binary. The compatibility plugin
     # re-runs package_id() for alternate cppstd values without
     # settings_target, which always yields the "upstream" variant. A cached
@@ -175,25 +176,29 @@ class LLVMToolchainPackage(ConanFile):
         LOCAL_DMG_FILE = Path(self.source_folder) / "llvm.dmg"
         download(self, url, LOCAL_DMG_FILE)
 
-        # Mount the DMG file system onto the build folder
+        # Mount the DMG file system in the build folder, not over it: Conan's
+        # working directory is the build folder, and it's unusable after an
+        # unmount.
+        MOUNT = Path(self.build_folder) / "dmg"
+        MOUNT.mkdir()
         subprocess.run(
             ["hdiutil", "attach", str(LOCAL_DMG_FILE), "-mountpoint",
-             self.build_folder, "-nobrowse", "-readonly", "-quiet"])
+             str(MOUNT), "-nobrowse", "-readonly", "-quiet"])
 
         # Copy contents from LLVM directory to package folder
-        PATHS = Path(self.build_folder).glob("LLVM-*")
+        PATHS = MOUNT.glob("LLVM-*")
         for path in PATHS:
             self.output.info(f"📁 COPYING Contents of {path}")
             copy(self, "**", src=path, dst=self.package_folder, keep_path=True)
         # Copy contents from LLVM directory to package folder
-        PATHS = Path(self.build_folder).glob("ATfE-*")
+        PATHS = MOUNT.glob("ATfE-*")
         for path in PATHS:
             self.output.info(f"📁 COPYING Contents of {path}")
             copy(self, "**", src=path, dst=self.package_folder, keep_path=True)
 
         # Detach DMG
         subprocess.run(
-            ["hdiutil", "detach", self.build_folder, "-force", "-quiet"])
+            ["hdiutil", "detach", str(MOUNT), "-force", "-quiet"])
 
         # Delete DMG file
         Path(LOCAL_DMG_FILE).unlink()
@@ -249,37 +254,12 @@ class LLVMToolchainPackage(ConanFile):
             sha256="ace78ad9364d69b7db57839dabb50031a5ceee20b08f8e7af5fd0e2b75cd510c",
             destination=self.package_folder)
 
-    def _give_preserve_its_own_segment(self):
-        """Keep `.preserve` from corrupting `.bin` and `.hex` files.
-
-        picolibc's linker scripts put `.preserve`, the section for data that
-        survives a reset, in the same segment as `.bss`. `.data` is between
-        them, so its initial values become part of that segment too, and
-        llvm-objcopy writes them to their address in RAM instead of flash. A
-        `.bin` file is then hundreds of megabytes long.
-
-        The other scripts load the whole program into RAM, so they don't have
-        this problem.
-        """
-        SCRIPTS = ("picolibc.ld", "picolibcpp.ld", "picolibc_inittls.ld")
+    def _patch_picolibc(self):
+        # Every Cortex-M target has its own copy of the linker scripts
+        PATCH = Path(self.recipe_folder) / "patches" / f"picolibc-{self.version}.patch"
         RUNTIMES = Path(self.package_folder) / "lib" / "clang-runtimes"
-        paths = [path for name in SCRIPTS for path in RUNTIMES.rglob(name)]
-        if not paths:
-            raise ConanException(f"No picolibc linker scripts in {RUNTIMES}")
-
-        # replace_in_file() raises an exception if a script doesn't contain
-        # the text. If a new version causes that, check whether it still needs
-        # this change.
-        for path in paths:
-            replace_in_file(self, path,
-                            "\tram_init PT_LOAD;\n",
-                            "\tram_preserve PT_LOAD;\n"
-                            "\tram_init PT_LOAD;\n")
-            replace_in_file(self, path,
-                            "\t\tPROVIDE(__preserve_end__ = .);\n"
-                            "\t} >ram AT>ram :ram\n",
-                            "\t\tPROVIDE(__preserve_end__ = .);\n"
-                            "\t} >ram AT>ram :ram_preserve\n")
+        for script in RUNTIMES.rglob("picolibc.ld"):
+            patch(self, patch_file=str(PATCH), base_path=str(script.parent), strip=1)
 
     def package(self):
         VARIANT = self._determine_llvm_variant()
@@ -301,7 +281,7 @@ class LLVMToolchainPackage(ConanFile):
         self._extract(URL, SHA256)
 
         if VARIANT == "arm-embedded":
-            self._give_preserve_its_own_segment()
+            self._patch_picolibc()
 
         if (VARIANT == "upstream" and self.version == "23" and
                 BUILD_OS == "Linux" and BUILD_ARCH == "armv8"):
