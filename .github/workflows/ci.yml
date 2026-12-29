@@ -60,14 +60,30 @@ jobs:
     with:
       upload: false
 
-  # The one check the main branch ruleset requires. Skipped builds (a docs-only
-  # change) count as passing; a failed or cancelled job doesn't.
+  # The one check the main branch ruleset requires. A skipped job counts as
+  # passing, because docs-only changes skip the builds. Any other job has to
+  # succeed. The result of each job comes from GitHub's API, because
+  # needs.*.result can miss failed and cancelled jobs of nested workflows.
   ci-passed:
     name: CI passed
     needs: [changes, ci_20, ci_23]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     steps:
       - name: Check that every CI job passed
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          not_passed=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[]
+              | select(.name != "CI passed")
+              | select(.conclusion != "success" and .conclusion != "skipped")
+              | "\(.name): \(.conclusion)"')
+          if [ -n "$not_passed" ]; then
+            echo "These jobs didn't pass:"
+            echo "$not_passed"
+            exit 1
+          fi
