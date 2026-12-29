@@ -375,6 +375,11 @@ class LLVMToolchainPackage(ConanFile):
                 "float_abi": "hard",
                 "fpu": "fpv5-sp-d16"
             },
+            "cortex-m35p": {
+                "target": "armv8m.main-none-eabi",
+                "cpu": "cortex-m35p",
+                "float_abi": "soft"
+            },
             "cortex-m35pf": {
                 "target": "armv8m.main-none-eabihf",
                 "cpu": "cortex-m35p",
